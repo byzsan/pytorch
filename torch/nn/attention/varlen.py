@@ -11,7 +11,10 @@ from typing import Any, NamedTuple
 
 import torch
 from torch._C import _SDPBackend as SDPBackend
-from torch.fx.experimental.symbolic_shapes import has_static_value, statically_known_true
+from torch.fx.experimental.symbolic_shapes import (
+    has_static_value,
+    statically_known_true,
+)
 
 from . import _is_sdp_priority_order_active
 from ._registry import current_flash_attention_impl
