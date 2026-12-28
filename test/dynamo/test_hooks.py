@@ -3,6 +3,7 @@
 import contextlib
 import functools
 import unittest
+import unittest.mock
 
 import torch
 import torch._dynamo
@@ -1222,6 +1223,59 @@ def forward(self, L_x_ : torch.Tensor):
             self.assertEqual(ref, res)
         finally:
             hook_handle.remove()
+
+    def test_forward_pre_hook_does_not_realize_unused_dict_entry(self):
+        # A forward pre-hook makes Dynamo trace Module._call_impl's nested
+        # inner() function. Looking up its trace rule must not convert its
+        # closure to Python constants, because that realizes every lazy value
+        # in the captured args dict (including unused tensors' dynamic sizes).
+        from torch.fx.experimental.symbolic_shapes import ShapeEnv
+
+        layer = torch.nn.Sigmoid()
+
+        def pick_input(module, args):
+            return (args[0]["input"],)
+
+        layer.register_forward_pre_hook(pick_input)
+
+        def model(model_inputs):
+            return layer(model_inputs)
+
+        x = torch.arange(13.0, requires_grad=True)
+        unused = torch.arange(11.0)
+
+        created_symbol_sources = []
+        original_generate_unique_id = ShapeEnv._generate_unique_id
+
+        def generate_unique_id(shape_env, source_name):
+            created_symbol_sources.append(source_name)
+            return original_generate_unique_id(shape_env, source_name)
+
+        def compile_and_get_input_shapes(model_inputs):
+            torch._dynamo.reset()
+            created_symbol_sources.clear()
+            backend = torch._dynamo.testing.EagerAndRecordGraphs()
+            with unittest.mock.patch.object(
+                ShapeEnv, "_generate_unique_id", generate_unique_id
+            ):
+                torch.compile(
+                    model, backend=backend, fullgraph=True, dynamic=True
+                )(model_inputs)
+            self.assertEqual(len(backend.graphs), 1)
+            self.assertFalse(
+                any("unused" in source for source in created_symbol_sources),
+                f"unused dict entry was realized: {created_symbol_sources}",
+            )
+            return [
+                str(node.meta["example_value"].shape)
+                for node in backend.graphs[0].graph.nodes
+                if node.op == "placeholder"
+                and isinstance(node.meta.get("example_value"), torch.Tensor)
+            ]
+
+        order_a = compile_and_get_input_shapes({"unused": unused, "input": x})
+        order_b = compile_and_get_input_shapes({"input": x, "unused": unused})
+        self.assertEqual(order_a, order_b)
 
     def test_register_hook_on_intermediate_stride_dependent(self):
         def hook(grad):

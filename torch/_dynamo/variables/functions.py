@@ -530,6 +530,18 @@ class BaseUserFunctionVariable(VariableTracker):
     def get_function(self) -> types.FunctionType:
         raise NotImplementedError
 
+    def get_function_for_rule_lookup(self) -> object | None:
+        """Return the Python function backing this variable for trace-rule lookup.
+
+        Unlike get_function(), this must not materialize a synthesized nested
+        function's closure: converting closure cells to Python constants can
+        realize lazy values (such as dynamic tensor sizes) as a side effect.
+        """
+        try:
+            return self.get_function()
+        except NotImplementedError:
+            return None
+
     def is_compiler_disabled(self) -> bool:
         raise NotImplementedError
 
@@ -1408,6 +1420,9 @@ class LocalGeneratorObjectVariable(VariableTracker):
     def get_function(self) -> Never:
         raise NotImplementedError("get_function")
 
+    def get_function_for_rule_lookup(self) -> None:
+        return None
+
     def has_self(self) -> bool:
         return False
 
@@ -1842,6 +1857,9 @@ class LocalGeneratorFunctionVariable(BaseUserFunctionVariable):
     def get_globals(self) -> dict[str, Any]:
         return self.vt.get_globals()
 
+    def get_function_for_rule_lookup(self) -> object | None:
+        return self.vt.get_function_for_rule_lookup()
+
     def has_self(self) -> bool:
         return self.vt.has_self()
 
@@ -1979,6 +1997,9 @@ class UserMethodVariable(BaseUserFunctionVariable):  # noqa: RVT001
     # backs; ref method_getattro / method_call in CPython classobject.c.
     def get_function(self) -> types.FunctionType:
         return self.im_func.get_function()
+
+    def get_function_for_rule_lookup(self) -> object | None:
+        return self.im_func.get_function_for_rule_lookup()
 
     def is_compiler_disabled(self) -> bool:
         return self.im_func.is_compiler_disabled()
@@ -2679,6 +2700,13 @@ class NestedUserFunctionVariable(BaseUserFunctionVariable):
             ) from e
         finally:
             _converting.discard(self_id)
+
+    def get_function_for_rule_lookup(self) -> None:
+        # Do not call get_function() here: materializing the closure converts
+        # captured cells to Python constants, which can realize lazy values
+        # (such as dynamic tensor sizes) as a side effect. Rule lookup can
+        # match nested functions by name and filename instead.
+        return None
 
     def is_python_constant(self) -> bool:
         try:

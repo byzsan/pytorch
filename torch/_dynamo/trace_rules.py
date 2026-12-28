@@ -4116,10 +4116,7 @@ def check_verbose(
             LocalGeneratorObjectVariable,
         ),
     ):
-        try:
-            py_obj = obj.get_function()
-        except NotImplementedError:
-            py_obj = None
+        py_obj = obj.get_function_for_rule_lookup()
         fi = FunctionInfo(py_obj, obj.get_name(), obj.get_filename(), obj.get_code())
     elif isinstance(obj, types.CodeType):
         fi = FunctionInfo(None, obj.co_name, obj.co_filename, obj)
